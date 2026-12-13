@@ -61,7 +61,7 @@ def _copy_static_assets(book_dir: Path, output_dir: Path) -> None:
 def run_from_state(
     state_file: Path,
     output_dir: Path,
-    depth: int = 2,
+    depth: int = 1,
     no_callouts: bool = False,
     title: str | None = None,
     static_dir: Path | None = None,
@@ -82,7 +82,7 @@ def run_convert(
     book_dir: Path,
     output_dir: Path,
     exe_name: str | None = None,
-    depth: int = 2,
+    depth: int = 1,
     no_callouts: bool = False,
     title: str | None = None,
     keep_state: Path | None = None,
@@ -141,7 +141,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_convert.add_argument("book_dir", type=Path, help="Path to the Verso book directory (containing lakefile.lean/toml)")
     p_convert.add_argument("-o", "--output", type=Path, required=True, help="Output directory for the Quarto Book")
     p_convert.add_argument("--exe", type=str, default=None, help="Lake executable target name (auto-detected if omitted)")
-    p_convert.add_argument("--depth", type=int, default=2, help="Part split depth (default: 2)")
+    p_convert.add_argument("--depth", type=int, default=1, help="Part split depth (default: 1)")
     p_convert.add_argument("--no-callouts", action="store_true", help="Render Lean output as plain code blocks instead of Quarto callouts")
     p_convert.add_argument("--title", type=str, default=None, help="Override book title in _quarto.yml")
     p_convert.add_argument("--save-state", type=Path, default=None, help="Optional path to keep the intermediate Verso SavedState JSON")
@@ -152,7 +152,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_state.add_argument("state_file", type=Path, help="Path to Verso SavedState JSON (from --delay-html-multi)")
     p_state.add_argument("-o", "--output", type=Path, required=True, help="Output directory for the Quarto Book")
-    p_state.add_argument("--depth", type=int, default=2, help="Part split depth (default: 2)")
+    p_state.add_argument("--depth", type=int, default=1, help="Part split depth (default: 1)")
     p_state.add_argument("--no-callouts", action="store_true", help="Render Lean output as plain code blocks instead of Quarto callouts")
     p_state.add_argument("--title", type=str, default=None, help="Override book title in _quarto.yml")
     p_state.add_argument("--static-dir", type=Path, default=None, help="Optional static assets directory to copy")

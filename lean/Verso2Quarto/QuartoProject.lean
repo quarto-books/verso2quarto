@@ -52,6 +52,11 @@ private partial def buildPathMapAux
         idx := idx + 1
       used := used.insert cSlug
       m := buildPathMapAux (versoComps.push vSlug) (cleanComps.push cSlug) (depth - 1) sub m
+  else
+    -- Non-split subParts live inside the current file (`cleanComps`), while their
+    -- Verso `Link.path` may still include deeper segments if saved at higher htmlDepth.
+    for sub in part.subParts do
+      m := buildPathMapAux (versoComps.push (partSlug sub)) cleanComps 0 sub m
   return m
 
 /-- Build mapping from Verso's internal `Link.path` to clean Quarto `.qmd` path components. -/
@@ -81,13 +86,36 @@ private partial def emitPartTree
     headerLevel := 1
   }
 
-  let body := renderPartBody ctxt part (!splitChildren) isRoot
-  let content :=
-    if isRoot then
-      let title := config.titleOverride?.getD part.titleString
-      s!"# {title} \{.unnumbered}\n\n{body}\n"
+  let content ←
+    if !splitChildren && config.includeSections && !isRoot && !part.subParts.isEmpty then
+      let introBody := renderPartBody ctxt part false false
+      let mut chunks : Array String := if introBody.isEmpty then #[] else #[introBody]
+      let mut usedSub : Std.HashSet String := {}
+      let subCtxt := { ctxt with headerLevel := 2 }
+      for sub in part.subParts do
+        let baseSub := cleanPartSlug sub
+        let mut sSlug := baseSub
+        let mut idx := 2
+        while usedSub.contains sSlug do
+          sSlug := s!"{baseSub}-{idx}"
+          idx := idx + 1
+        usedSub := usedSub.insert sSlug
+        let subFileName := s!"_{sSlug}.qmd"
+        let subRelComps := cleanComps.push subFileName
+        let subRelPath := String.intercalate "/" subRelComps.toList
+        let subFullPath := subRelComps.foldl (· / ·) config.outputDir
+        ensureParentDir subFullPath
+        let subBody := renderPartBody subCtxt sub true false
+        IO.FS.writeFile subFullPath s!"{subBody}\n"
+        chunks := chunks.push s!"\{\{< include {subRelPath} >}}"
+      pure (String.intercalate "\n\n" chunks.toList ++ "\n")
     else
-      s!"{body}\n"
+      let body := renderPartBody ctxt part (!splitChildren) isRoot
+      if isRoot then
+        let title := config.titleOverride?.getD part.titleString
+        pure s!"# {title} \{.unnumbered}\n\n{body}\n"
+      else
+        pure s!"{body}\n"
 
   IO.FS.writeFile fullPath content
 

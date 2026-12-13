@@ -341,10 +341,14 @@ partial def renderPartBody (ctxt : RenderContext) (part : Part Manual) (includeS
   if !isRoot then
     let hashes := repeatChar '#' (max 1 (min 6 ctxt.headerLevel))
     let title := String.join (part.title.toList.map (renderInline ctxt))
-    let anchor := match partAnchor ctxt.state part with
-      | some id => s!" \{#{id}}"
+    let isNumbered := part.metadata.map (·.number) |>.getD true
+    let unnumberedAttr := if isNumbered then "" else ".unnumbered"
+    let idAttr := match partAnchor ctxt.state part with
+      | some id => s!"#{id}"
       | none => ""
-    chunks := chunks.push s!"{hashes} {title}{anchor}"
+    let attrs := [idAttr, unnumberedAttr].filter (!·.isEmpty)
+    let attrStr := if attrs.isEmpty then "" else s!" \{{String.intercalate " " attrs}}"
+    chunks := chunks.push s!"{hashes} {title}{attrStr}"
   for blk in part.content do
     let s := renderBlock ctxt blk
     if !s.isEmpty then

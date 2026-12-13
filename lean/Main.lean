@@ -7,7 +7,7 @@ private def printUsage : IO Unit := do
   IO.println "Usage: verso2quarto-export <state.json> <output-dir> [--depth N] [--no-callouts] [--title TITLE]"
 
 private partial def parseArgs (args : List String) (pos : Array String := #[])
-    (depth : Nat := 2) (useCallouts : Bool := true) (title? : Option String := none) :
+    (depth : Nat := 1) (useCallouts : Bool := true) (title? : Option String := none) :
     Except String (System.FilePath × ExportConfig) :=
   match args with
   | [] =>
