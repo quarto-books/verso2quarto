@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "verso2quarto"
+version = "0.1.0"
+description = "Convert Lean 4 Verso Manual books into Quarto Book projects via Verso semantic AST export."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "GPL-3.0-or-later"
+dependencies = []
+
+[project.scripts]
+verso2quarto = "verso2quarto.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["python"]

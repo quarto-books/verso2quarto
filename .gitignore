@@ -1,0 +1,18 @@
+# Lean 4 / Lake
+.lake/
+build/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+.venv/
+venv/
+
+# Generated / temporary outputs
+out/
+.DS_Store
+*.swp
