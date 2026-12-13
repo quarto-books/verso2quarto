@@ -65,7 +65,7 @@ def buildPathMap (root : Part Manual) (splitDepth : Nat) : Std.HashMap (Array St
 
 private partial def emitPartTree
     (config : ExportConfig)
-    (state : Manual.TraverseState)
+    (externalTags : Std.HashMap InternalId Verso.Multi.Link)
     (pathMap : Std.HashMap (Array String) (Array String))
     (versoComps : Array String)
     (depth : Nat)
@@ -80,7 +80,7 @@ private partial def emitPartTree
 
   let ctxt : RenderContext := {
     config := config
-    state := state
+    externalTags := externalTags
     currentFile := cleanComps
     pathMap := pathMap
     headerLevel := 1
@@ -123,7 +123,7 @@ private partial def emitPartTree
     let mut children : Array ChapterEntry := #[]
     for sub in part.subParts do
       let subVersoComps := versoComps.push (partSlug sub)
-      let child ← emitPartTree config state pathMap subVersoComps (depth - 1) false sub
+      let child ← emitPartTree config externalTags pathMap subVersoComps (depth - 1) false sub
       children := children.push child
     return .part relPath children
   else
@@ -164,12 +164,19 @@ def renderQuartoYml (config : ExportConfig) (root : Part Manual) (rootEntry : Ch
     ]
   String.intercalate "\n" lines ++ "\n"
 
-/-- Export a `SavedState` (`Part Manual` + `Manual.TraverseState`) to a Quarto Book directory. -/
-def exportSavedState (config : ExportConfig) (saved : Manual.SavedState) : IO Unit := do
+/-- Export a `Part Manual` and `externalTags` map to a Quarto Book directory. -/
+def exportDocument
+    (config : ExportConfig)
+    (text : Part Manual)
+    (externalTags : Std.HashMap InternalId Verso.Multi.Link) : IO Unit := do
   IO.FS.createDirAll config.outputDir
-  let pathMap := buildPathMap saved.text config.splitDepth
-  let rootEntry ← emitPartTree config saved.traverseState pathMap #[] config.splitDepth true saved.text
-  let quartoYml := renderQuartoYml config saved.text rootEntry
+  let pathMap := buildPathMap text config.splitDepth
+  let rootEntry ← emitPartTree config externalTags pathMap #[] config.splitDepth true text
+  let quartoYml := renderQuartoYml config text rootEntry
   IO.FS.writeFile (config.outputDir / "_quarto.yml") quartoYml
+
+/-- Export a `SavedState` (`Part Manual` + `Manual.TraverseState`) to a Quarto Book directory. -/
+def exportSavedState (config : ExportConfig) (saved : Manual.SavedState) : IO Unit :=
+  exportDocument config saved.text saved.traverseState.externalTags
 
 end Verso2Quarto

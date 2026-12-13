@@ -12,7 +12,7 @@ open SubVerso.Highlighting
 /-- Context passed down during Quarto Markdown rendering. -/
 structure RenderContext where
   config : ExportConfig
-  state : Manual.TraverseState
+  externalTags : Std.HashMap InternalId Verso.Multi.Link := {}
   /-- Path of the current `.qmd` file relative to book root (e.g., `#[]` for `index.qmd`, `#["intro"]` for `intro.qmd`). -/
   currentFile : Array String := #[]
   /-- Mapping from Verso's internal `Link.path` (sluggified) to clean Quarto `.qmd` path components. -/
@@ -331,8 +331,8 @@ def cleanPartSlug (part : Part Manual) : String :=
     | none => cleanSlugStr part.titleString
 
 /-- Get the HTML/Quarto anchor ID for a `Part Manual`, if any. -/
-def partAnchor (state : Manual.TraverseState) (part : Part Manual) : Option String :=
-  (part.metadata.bind (·.id)).bind (fun id => state.externalTags[id]?.map (·.htmlId.toString))
+def partAnchor (externalTags : Std.HashMap InternalId Verso.Multi.Link) (part : Part Manual) : Option String :=
+  (part.metadata.bind (·.id)).bind (fun id => externalTags[id]?.map (·.htmlId.toString))
   <|> part.metadata.bind (·.tag)
 
 /-- Render a `Part Manual` (and any non-split subParts) into Quarto Markdown body (without YAML frontmatter). -/
@@ -343,7 +343,7 @@ partial def renderPartBody (ctxt : RenderContext) (part : Part Manual) (includeS
     let title := String.join (part.title.toList.map (renderInline ctxt))
     let isNumbered := part.metadata.map (·.number) |>.getD true
     let unnumberedAttr := if isNumbered then "" else ".unnumbered"
-    let idAttr := match partAnchor ctxt.state part with
+    let idAttr := match partAnchor ctxt.externalTags part with
       | some id => s!"#{id}"
       | none => ""
     let attrs := [idAttr, unnumberedAttr].filter (!·.isEmpty)

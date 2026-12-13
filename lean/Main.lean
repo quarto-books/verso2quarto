@@ -1,7 +1,33 @@
 import Verso2Quarto
 
-open Verso.Genre.Manual (SavedState)
+open Lean (Json FromJson)
+open Verso.Doc (Part)
+open Verso.Genre (Manual)
+open Verso.Genre.Manual (InternalId)
 open Verso2Quarto
+
+/-- Load `Part Manual` and `externalTags` resiliently, tolerating minor `TraverseState` schema differences across Verso versions. -/
+private def loadStateResilient (file : System.FilePath) :
+    IO (Part Manual × Std.HashMap InternalId Verso.Multi.Link) := do
+  let raw ← IO.FS.readFile file
+  let json ← match Json.parse raw with
+    | .ok j => pure j
+    | .error e => throw <| .userError s!"Error parsing {file}: {e}"
+  let textJson ← match json.getObjVal? "text" with
+    | .ok j => pure j
+    | .error e => throw <| .userError s!"Missing 'text' in {file}: {e}"
+  let text ← match FromJson.fromJson? (α := Part Manual) textJson with
+    | .ok t => pure t
+    | .error e => throw <| .userError s!"Error deserializing 'text' from {file}: {e}"
+  let externalTags : Std.HashMap InternalId Verso.Multi.Link := Id.run do
+    let mut m : Std.HashMap InternalId Verso.Multi.Link := {}
+    if let .ok ts := json.getObjVal? "traverseState" then
+      if let .ok (.arr entries) := ts.getObjVal? "externalTags" then
+        for entry in entries do
+          if let (.ok k, .ok v) := (entry.getObjValAs? InternalId "key", entry.getObjValAs? Verso.Multi.Link "value") then
+            m := m.insert k v
+    return m
+  return (text, externalTags)
 
 private def printUsage : IO Unit := do
   IO.println "Usage: verso2quarto-export <state.json> <output-dir> [--depth N] [--no-callouts] [--title TITLE]"
@@ -44,7 +70,7 @@ def main (args : List String) : IO UInt32 := do
     printUsage
     return 1
   | .ok (stateFile, config) =>
-    let saved ← SavedState.load stateFile
-    exportSavedState config saved
+    let (text, externalTags) ← loadStateResilient stateFile
+    exportDocument config text externalTags
     IO.println s!"Exported Quarto book to {config.outputDir}"
     return 0
