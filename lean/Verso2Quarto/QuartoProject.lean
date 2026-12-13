@@ -1,5 +1,7 @@
 import VersoManual
 import Verso2Quarto.Config
+import Verso2Quarto.Adapter
+import Verso2Quarto.Adapters
 import Verso2Quarto.Render
 
 namespace Verso2Quarto
@@ -84,6 +86,7 @@ private partial def emitPartTree
     currentFile := cleanComps
     pathMap := pathMap
     headerLevel := 1
+    adapters := defaultAdapters
   }
 
   let content ←

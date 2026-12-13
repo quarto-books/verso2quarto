@@ -1,5 +1,6 @@
 import VersoManual
 import Verso2Quarto.Config
+import Verso2Quarto.Adapter
 
 namespace Verso2Quarto
 
@@ -19,6 +20,8 @@ structure RenderContext where
   pathMap : Std.HashMap (Array String) (Array String) := {}
   /-- Current markdown heading level (1 = `#`, 2 = `##`, etc.). -/
   headerLevel : Nat := 1
+  /-- Pluggable adapters for book-specific extensions. -/
+  adapters : List Adapter := []
 
 private def repeatChar (c : Char) (n : Nat) : String :=
   String.ofList (List.replicate n c)
@@ -26,34 +29,6 @@ private def repeatChar (c : Char) (n : Nat) : String :=
 private def indentLines (prefixStr : String) (text : String) : String :=
   let lines := text.splitOn "\n"
   String.intercalate "\n" (lines.map fun l => if l.isEmpty then prefixStr.trimAsciiEnd.toString else prefixStr ++ l)
-
-/-- Choose a backtick fence longer than any run of backticks in `code`. -/
-private def codeFence (code : String) : String := Id.run do
-  let mut maxRun := 2
-  let mut cur := 0
-  for c in code.toList do
-    if c == '`' then
-      cur := cur + 1
-      if cur > maxRun then maxRun := cur
-    else
-      cur := 0
-  return repeatChar '`' (maxRun + 1)
-
-/-- Choose an inline code delimiter longer than any backtick run in `code`. -/
-private def inlineCode (code : String) : String := Id.run do
-  let mut maxRun := 0
-  let mut cur := 0
-  for c in code.toList do
-    if c == '`' then
-      cur := cur + 1
-      if cur > maxRun then maxRun := cur
-    else
-      cur := 0
-  let delim := repeatChar '`' (maxRun + 1)
-  if code.startsWith "`" || code.endsWith "`" then
-    s!"{delim} {code} {delim}"
-  else
-    s!"{delim}{code}{delim}"
 
 /-- Escape YAML string values. -/
 def yamlQuote (s : String) : String :=
@@ -72,7 +47,6 @@ def qmdPathFromRoot (path : Array String) : Array String :=
 def relativeQmdLink (fromFile : Array String) (toPath : Array String) (htmlId : String) : String :=
   let fromDir := if fromFile.isEmpty then #[] else fromFile.pop
   let targetFile := qmdPathFromRoot toPath
-  -- Find common prefix length
   let common := Id.run do
     let mut i := 0
     while i < fromDir.size && i + 1 < targetFile.size && fromDir[i]! == targetFile[i]! do
@@ -83,45 +57,12 @@ def relativeQmdLink (fromFile : Array String) (toPath : Array String) (htmlId : 
   let relPath := String.intercalate "/" (ups ++ rest)
   if htmlId.isEmpty then relPath else s!"{relPath}#{htmlId}"
 
-/-- Extract plain Lean source code from a `Highlighted` JSON payload `(cfg, hls, defines)` or `hls`. -/
-private def extractHighlightedCode (data : Json) : Option String :=
-  match data with
-  | .arr #[_cfgJson, hlJson, _definesJson] =>
-    match FromJson.fromJson? (α := Highlighted) hlJson with
-    | .ok hl =>
-      let i := hl.indentation
-      some (hl.deIndent i).toString
-    | .error _ => none
-  | .arr items =>
-    let decoded := items.toList.filterMap fun item =>
-      match FromJson.fromJson? (α := Highlighted) item with
-      | .ok hl => some (hl.deIndent hl.indentation).toString
-      | .error _ => none
-    if decoded.isEmpty then none
-    else some (String.intercalate "\n" decoded)
-  | _ =>
-    match FromJson.fromJson? (α := Highlighted) data with
-    | .ok hl =>
-      let i := hl.indentation
-      some (hl.deIndent i).toString
-    | .error _ => none
-
 private structure RefInfo where
   canonicalName : String
   domain : Option Name := none
   remote : Option String := none
   resolvedDestination : Option Verso.Multi.Link := none
   deriving FromJson
-
-/-- Extract `(Highlighted.Span.Kind, String)` from a `Block.leanOutput` / `Inline.leanOutput` JSON payload. -/
-private def extractLeanMessage (data : Json) : Option (Highlighted.Span.Kind × String) :=
-  match FromJson.fromJson? (α := Highlighted.Message × Bool × List Name) data with
-  | .ok (msg, _summarize, expandTraces) =>
-    some (msg.severity, msg.toString expandTraces)
-  | .error _ =>
-    match FromJson.fromJson? (α := Highlighted.Message × Bool) data with
-    | .ok (msg, _) => some (msg.severity, msg.toString)
-    | .error _ => none
 
 private def calloutKind : Highlighted.Span.Kind → String
   | .error => "callout-caution"
@@ -132,6 +73,27 @@ private def calloutTitle : Highlighted.Span.Kind → String
   | .error => "Lean Error"
   | .warning => "Lean Warning"
   | .info => "Output"
+
+private def runInlineAdapters (adapters : List Adapter)
+    (renderChildren : Array (Inline Manual) → String)
+    (container : Manual.Inline) (xs : Array (Inline Manual)) : Option String :=
+  match adapters with
+  | [] => none
+  | a :: rest =>
+    match a.renderInline? renderChildren container xs with
+    | some s => some s
+    | none => runInlineAdapters rest renderChildren container xs
+
+private def runBlockAdapters (adapters : List Adapter)
+    (renderChildren : Array (Block Manual) → String)
+    (useCallouts : Bool)
+    (container : Manual.Block) (xs : Array (Block Manual)) : Option String :=
+  match adapters with
+  | [] => none
+  | a :: rest =>
+    match a.renderBlock? renderChildren useCallouts container xs with
+    | some s => some s
+    | none => runBlockAdapters rest renderChildren useCallouts container xs
 
 /-- Render an `Inline Manual` to Quarto Markdown. -/
 partial def renderInline (ctxt : RenderContext) : Inline Manual → String
@@ -157,7 +119,9 @@ partial def renderInline (ctxt : RenderContext) : Inline Manual → String
 
 where
   renderCustomInline (ctxt : RenderContext) (container : Manual.Inline) (xs : Array (Inline Manual)) : String :=
-    let fallback := String.join (xs.toList.map (renderInline ctxt))
+    let renderChildren := fun (children : Array (Inline Manual)) =>
+      String.join (children.toList.map (renderInline ctxt))
+    let fallback := renderChildren xs
     let n := container.name
     if n == `Verso.Genre.Manual.Inline.ref then
       match FromJson.fromJson? (α := RefInfo) container.data with
@@ -193,10 +157,6 @@ where
          || n == `Verso.Genre.Manual.Inline.deftech
          || n == `Verso.Genre.Manual.Inline.tech then
       s!"*{fallback}*"
-    else if n == `FPLean.Inline.shellCommand then
-      match container.data.getStr? with
-      | .ok cmd => inlineCode cmd
-      | .error _ => inlineCode fallback
     else if n == `Verso.Genre.Manual.Inline.option
          || n == `Verso.Genre.Manual.Inline.tactic then
       inlineCode fallback
@@ -205,7 +165,7 @@ where
     else if n == `Verso.Genre.Manual.Inline.draft then
       fallback
     else
-      fallback
+      (runInlineAdapters ctxt.adapters renderChildren container xs).getD fallback
 
 /-- Render a `Block Manual` to Quarto Markdown. -/
 partial def renderBlock (ctxt : RenderContext) : Block Manual → String
@@ -255,21 +215,21 @@ partial def renderBlock (ctxt : RenderContext) : Block Manual → String
 
 where
   renderCustomBlock (ctxt : RenderContext) (container : Manual.Block) (xs : Array (Block Manual)) : String :=
+    let renderChildren := fun (children : Array (Block Manual)) =>
+      String.intercalate "\n\n" (children.toList.map (renderBlock ctxt) |>.filter (!·.isEmpty))
     let n := container.name
     if n == `Verso.Genre.Manual.Block.paragraph then
-      String.intercalate "\n\n" (xs.toList.map (renderBlock ctxt) |>.filter (!·.isEmpty))
+      renderChildren xs
     else if n == `Verso.Genre.Manual.Block.lean
          || n == `Verso.Genre.Manual.ExternalLean.Block.lean
          || n == `Verso.Genre.Manual.InlineLean.Block.lean
-         || n == `Verso.Genre.Manual.Block.signature
-         || n == `FPLean.Block.leanEvalSteps then
+         || n == `Verso.Genre.Manual.Block.signature then
       match extractHighlightedCode container.data with
       | some code =>
         let code := code.trimAsciiEnd.toString
         let fence := codeFence code
         s!"{fence}lean\n{code}\n{fence}"
-      | none =>
-        String.intercalate "\n\n" (xs.toList.map (renderBlock ctxt) |>.filter (!·.isEmpty))
+      | none => renderChildren xs
     else if n == `Verso.Genre.Manual.Block.leanOutput
          || n == `Verso.Genre.Manual.ExternalLean.Block.leanOutput
          || n == `Verso.Genre.Manual.InlineLean.Block.leanOutput
@@ -282,23 +242,12 @@ where
           s!"::: \{.{calloutKind sev} title=\"{calloutTitle sev}\" collapse=\"false\"}\n{fence}text\n{msg}\n{fence}\n:::"
         else
           s!"{fence}text\n{msg}\n{fence}"
-      | none =>
-        String.intercalate "\n\n" (xs.toList.map (renderBlock ctxt) |>.filter (!·.isEmpty))
-    else if n == `FPLean.Block.shellCommand then
-      let body := String.intercalate "\n\n" (xs.toList.map (renderBlock ctxt) |>.filter (!·.isEmpty))
-      match container.data with
-      | .arr items =>
-        match (items[0]? : Option Json) with
-        | some (.str cmd) =>
-          let cmdBlock := s!"```bash\n$ {cmd}\n```"
-          if body.isEmpty then cmdBlock else s!"{cmdBlock}\n\n{body}"
-        | _ => body
-      | _ => body
+      | none => renderChildren xs
     else if n == `Verso.Genre.Manual.Block.draft then
-      let body := String.intercalate "\n\n" (xs.toList.map (renderBlock ctxt) |>.filter (!·.isEmpty))
+      let body := renderChildren xs
       s!"::: \{.callout-note title=\"Draft\"}\n{body}\n:::"
     else
-      String.intercalate "\n\n" (xs.toList.map (renderBlock ctxt) |>.filter (!·.isEmpty))
+      (runBlockAdapters ctxt.adapters renderChildren ctxt.config.useCallouts container xs).getD (renderChildren xs)
 
 /-- Verso's original slug / filename component for a `Part Manual` (matches `Link.path`). -/
 def partSlug (part : Part Manual) : String :=
