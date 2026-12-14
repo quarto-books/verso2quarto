@@ -10,6 +10,7 @@ require verso from git "https://github.com/leanprover/verso.git"@"a40afc8c44badc
 lean_lib Verso2Quarto where
   srcDir := "lean"
 
+@[default_target]
 lean_exe «verso2quarto-export» where
   srcDir := "lean"
   root := `Main
